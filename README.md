@@ -2,66 +2,60 @@
 
 Product catalog and seller product-management service. Built with Node.js, TypeScript, Fastify, Prisma, PostgreSQL, RabbitMQ, and gRPC.
 
-## Responsibilities
+## Core responsibilities
 
 - Public product listing, product details, featured products, and related-product discovery.
 - Product reviews and store-level product/review reads.
 - Seller product creation, editing, duplication, confirmation, and deletion.
 - Product image metadata and upload orchestration.
 - Inventory reads and stock updates.
-- Seller promotions.
-- Product data access for internal gRPC consumers.
+- Seller promotions and internal product data access.
 
-## Main API groups
+## Additional backend features
+
+- Expanded product lookup and batch gRPC contracts for trusted backend consumers.
+- Seller-facing product lifecycle operations and product-management routes.
+- Store-scoped product and review access.
+- Internal service integration using the shared NovaMarket gRPC package.
+- Gateway-context-aware request handling for authenticated seller operations.
+
+## Main API areas
 
 - `/products`: catalog, details, featured and related products, reviews.
-- Seller product routes: product CRUD, image handling, inventory and promotions.
+- Seller product routes: product CRUD, image handling, inventory, and promotions.
 - `/stores/:id/products` and `/stores/:id/reviews`: store-scoped catalog data.
 - gRPC: product detail and batch product lookup for internal services.
 
-Exact prefixes, methods, and validation schemas are in `src/routes/`, `src/route.ts`, and `src/grpc/`.
+Exact methods and schemas are in `src/routes/`, `src/route.ts`, and `src/grpc/`.
 
 ## Requirements
 
-- Node.js 22+
-- npm
-- PostgreSQL
-- RabbitMQ (for event integration)
-- Firebase credentials/storage configuration when image storage is enabled
+- Node.js 22+, npm, PostgreSQL, RabbitMQ, and Firebase credentials/storage configuration when image storage is enabled.
 
 ## Local setup
 
 ```bash
 npm ci
 cp .env.example .env
-npm run prisma:generate
-npm run prisma:migrate
+npx prisma generate
 npm run dev
 ```
 
-Build and test:
+## Build and test
 
 ```bash
 npm run build
 npm run test:run
-npm run prisma:deploy
+npx prisma migrate deploy
 npm start
 ```
 
-Default service port is configured by `PORT`.
+Configure `DATABASE_URL`, `PORT`, `SERVICE_VERSION`, `GIT_COMMIT`, RabbitMQ settings, gRPC addresses, and Firebase storage credentials as applicable.
 
-## Configuration
+## Architecture and security
 
-Set `DATABASE_URL`, `PORT`, `SERVICE_VERSION`, `GIT_COMMIT`, RabbitMQ settings, store gRPC address, and Firebase storage credentials as applicable. Keep internal gRPC traffic on a private network and configure service authentication/TLS according to the deployment environment.
-
-## Project layout
-
-- `src/routes/` and `src/controller/`: public and seller API.
-- `src/repository/`: Prisma-backed data access.
-- `src/grpc/`: internal product gRPC server.
-- `src/middleware/userContext.ts`: gateway-provided user context.
-- `prisma/`: database schema and migrations.
+Keep internal gRPC traffic on a private network and configure service authentication/TLS according to the deployment environment. Gateway identity context must only be trusted when the service is reachable through the trusted Gateway boundary.
 
 ## CI
 
-GitHub Actions installs private npm dependencies, generates Prisma Client, builds TypeScript, and runs Vitest. CI requires package read access for the NovaMarket private packages.
+GitHub Actions installs private npm dependencies, generates Prisma Client, builds TypeScript, and runs Vitest. CI requires read access to the private NovaMarket packages.

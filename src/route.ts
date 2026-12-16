@@ -12,6 +12,11 @@ import { SellerRoutes } from "./routes/seller.route.js";
 import { SellerController } from "./controller/seller.controller.js";
 import { PromotionRepository } from "./repository/promotion.repository.js";
 import { PromotionService } from "./service/promotion.service.js";
+import { ModerationService } from "./service/moderation.service.js";
+import { ModerationController } from "./controller/moderation.controller.js";
+import { ModerationRoutes } from "./routes/moderation.route.js";
+import { AdminContentController } from "./controller/admin-content.controller.js";
+import { AdminContentRoutes } from "./routes/admin-content.route.js";
 
 export const routes = (app: FastifyInstance) => {
     // Dependencies
@@ -29,8 +34,14 @@ export const routes = (app: FastifyInstance) => {
     const productController = new ProductController(productService);
     const reviewController = new ReviewController(reviewService);
     const sellerController = new SellerController(productService, reviewService,promotionService);
+    const moderationController = new ModerationController(
+        new ModerationService(productRepository, inventoryRepository),
+    );
+    const adminContentController = new AdminContentController(reviewService, promotionService);
 
     ProductRoute(app,productController,reviewController,{prefix:"/api"})
     StoreRoute(app,productController,reviewController,{prefix:"/api"})
     SellerRoutes(app,sellerController,{prefix:"/api/seller"})
+    ModerationRoutes(app, moderationController, { prefix: "/api" });
+    AdminContentRoutes(app, adminContentController, { prefix: "/api" });
 };

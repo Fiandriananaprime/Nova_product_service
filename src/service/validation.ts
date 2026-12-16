@@ -14,7 +14,7 @@ export function validateProductSpecs(
     typeof input !== "object" ||
     Array.isArray(input)
   ) {
-    throw new Error("Product specs must be an object");
+    throw new ProductValidationError("Product specs must be an object");
   }
 
   const specs = input as Record<string, unknown>;
@@ -22,7 +22,7 @@ export function validateProductSpecs(
 
   for (const key of Object.keys(specs)) {
     if (!allowedKeys.has(key)) {
-      throw new Error(`Unknown product specification: ${key}`);
+      throw new ProductValidationError(`Unknown product specification: ${key}`);
     }
   }
 
