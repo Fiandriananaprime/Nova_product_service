@@ -13,7 +13,7 @@ const packageDefinition = await protoLoader.load(protoPath);
 const grpcObject = grpc.loadPackageDefinition(packageDefinition);
 const categoryPackage = grpcObject["category"] as any;
 
-const client = new categoryPackage.CategoryService( "nova-store-service:50051", grpc.credentials.createInsecure());
+const client = new categoryPackage.CategoryService(process.env["STORE_GRPC_ADDRESS"] || "nova-store-service:9095", grpc.credentials.createInsecure());
 
 export const getRelatedCategoryIds = ( categoryId: string): Promise<string[]> =>
     new Promise((resolve, reject) => {

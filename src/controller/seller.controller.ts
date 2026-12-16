@@ -6,6 +6,9 @@ import type { GetinventoryQueryParams, InventoryItem } from "../types/inventory.
 import type { ReviewService } from "../service/review.service.js";
 import type { PromotionInput } from "../types/promotion.js";
 import type { PromotionService } from "../service/promotion.service.js";
+import { verifyStoreOwnership } from "../client/grpc/store-ownership.client.js";
+
+const isSellerRole = (role: string | undefined) => role?.toLowerCase() === "seller";
 
 export class SellerController {
     private readonly productService: ProductService
@@ -18,40 +21,40 @@ export class SellerController {
         this.promotionService=promotionService;
     }
 
-    async getProductById(request: FastifyRequest<{Params: {productId: string}}>, reply: FastifyReply){
-        const productId = request.params.productId;
+    private async requireOwnedStore(request: FastifyRequest): Promise<string> {
         const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        if(!storeId || userRole != "SELLER" || typeof storeId !== "string") throw new ForbiddenError("Must have SellerRole");
-        const product = await this.productService.findProductById(productId, "SELLER", storeId);
+        if (!storeId || typeof storeId !== "string" || !request.userId || !isSellerRole(request.role)) {
+            throw new ForbiddenError("A seller-owned store is required");
+        }
+        if (!await verifyStoreOwnership(request.userId, storeId)) {
+            throw new ForbiddenError("Store does not belong to the authenticated seller");
+        }
+        return storeId;
+    }
+
+    async getProductById(request: FastifyRequest<{Params: {productId: string}}>, reply: FastifyReply){
+        const storeId = await this.requireOwnedStore(request);
+        const product = await this.productService.findProductById(request.params.productId, "SELLER", storeId);
         return reply.status(200).send(product);
     }
 
     async getProductsBySellerId(request: FastifyRequest<{Querystring: GetProductStoreQueryParam}>, reply: FastifyReply) {
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role
-        if(!storeId || userRole != "SELLER" || typeof storeId !== "string") throw new ForbiddenError("Must have SellerRole");
+        const storeId = await this.requireOwnedStore(request);
 
         const products = await this.productService.getProductsBySellerId(storeId, request.query);
         return reply.status(200).send(products);
     }
 
     async createProduct( request: FastifyRequest<{Body:ProductInput}>,reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        if(!storeId || userRole != "SELLER" || typeof storeId !== "string") throw new ForbiddenError("Must have SellerRole");
+        const storeId = await this.requireOwnedStore(request);
 
         const product = this.productService.createorUpdateDraftProduct(storeId,request.body,undefined);
         return reply.status(201).send(product)
     }
 
     async updateProduct(request: FastifyRequest<{Body: ProductInput, Params: {productId: string}}>, reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        const sellerId= request.userId;
+        const storeId = await this.requireOwnedStore(request);
         const productId= request.params.productId;
-
-        if(!storeId || userRole != "SELLER" || !sellerId || typeof storeId !== "string") throw new ForbiddenError("User dont have permission to access this ressources");
 
         const updatedProduct = await this.productService.createorUpdateDraftProduct( storeId,request.body,productId);
 
@@ -59,12 +62,8 @@ export class SellerController {
     }
     
     async confirmProduct(request: FastifyRequest<{Params: {productId: string}}>, reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        const sellerId= request.userId;
+        const storeId = await this.requireOwnedStore(request);
         const productId= request.params.productId;
-
-        if(!storeId || userRole != "SELLER" || !sellerId || typeof storeId !== "string") throw new ForbiddenError("User dont have permission to access this ressources");
 
         await this.productService.confirmProduct(storeId, productId);
 
@@ -72,11 +71,8 @@ export class SellerController {
     }
 
     async duplicateProduct(request: FastifyRequest<{Params: {productId: string}}>, reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        const sellerId= request.userId;
+        const storeId = await this.requireOwnedStore(request);
         const productId= request.params.productId;
-        if(!storeId || userRole != "SELLER" || !sellerId || typeof storeId !== "string") throw new ForbiddenError("User dont have permission to access this ressources");
         const product = await this.productService.duplicateProduct(productId,storeId);
         return reply.status(201).send(product);
     }
@@ -85,10 +81,7 @@ export class SellerController {
         request: FastifyRequest<{ Params: { productId: string }; Body: { path: string; isDefault?: boolean } }>,
         reply: FastifyReply,
     ) {
-        const storeId = request.headers["x-store-id"];
-        if (!storeId || request.role !== "SELLER" || typeof storeId !== "string") {
-            throw new ForbiddenError("Must have SellerRole");
-        }
+        const storeId = await this.requireOwnedStore(request);
 
         const { path, isDefault = false } = request.body ?? {};
         if (typeof path !== "string" || typeof isDefault !== "boolean") {
@@ -105,39 +98,28 @@ export class SellerController {
     }
 
     async deleteProduct(request: FastifyRequest<{Params: {productId: string}}>, reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        const sellerId= request.userId;
+        const storeId = await this.requireOwnedStore(request);
         const productId= request.params.productId;
-        if(!storeId || userRole != "SELLER" || !sellerId || typeof storeId !== "string") throw new ForbiddenError("User dont have permission to access this ressources");
         await this.productService.deleteProduct(productId,storeId);
         return reply.status(204).send({message:"Product successfully deleted"});
     }
 
     async showInventory(request: FastifyRequest<{Querystring: GetinventoryQueryParams}>, reply: FastifyReply): Promise<InventoryItem[]> {
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        if(!storeId || userRole != "SELLER" || typeof storeId !== "string") throw new ForbiddenError("Must have SellerRole");
+        const storeId = await this.requireOwnedStore(request);
         const inventory = await this.productService.getInventory(storeId,request.query);
         return reply.status(200).send(inventory);
     }
 
     async updateProductStock(request: FastifyRequest<{Params: {productId: string}; Body: {stock: number; threshold: number}}>, reply: FastifyReply):Promise<InventoryItem> {
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        const sellerId= request.userId;
+        const storeId = await this.requireOwnedStore(request);
         const productId= request.params.productId;
-        if(!storeId || userRole != "SELLER" || !sellerId || typeof storeId !== "string") throw new ForbiddenError("User dont have permission to access this ressources");
         const inventory = await this.productService.updateProductStock(productId,storeId,request.body);
         return reply.status(200).send(inventory);
     }
 
     async replyToReview(request: FastifyRequest<{Params: {productId: string, id: string};Body: {response: string}}>, reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        const sellerId= request.userId;
+        const storeId = await this.requireOwnedStore(request);
         const productId= request.params.productId;
-        if(!storeId || userRole != "SELLER" || !sellerId || typeof storeId !== "string") throw new ForbiddenError("User dont have permission to access this ressources");
         const reviewId= request.params.id;
         const { response } = request.body;
 
@@ -145,37 +127,55 @@ export class SellerController {
         return reply.status(200).send(updatedReview);
     }
 
+    async getSellerReviews(
+        request: FastifyRequest<{Querystring: {limit?: number; cursor?: string}}>,
+        reply: FastifyReply,
+    ) {
+        const storeId = await this.requireOwnedStore(request);
+        const reviews = await this.reviewService.findSellerReviews(
+            storeId,
+            request.query.limit ?? 20,
+            request.query.cursor,
+        );
+        return reply.status(200).send(reviews);
+    }
+
+    async replyToSellerReview(
+        request: FastifyRequest<{Params: {id: string}; Body: {response: string}}>,
+        reply: FastifyReply,
+    ) {
+        const storeId = await this.requireOwnedStore(request);
+        const review = await this.reviewService.replyToSellerReview(
+            storeId,
+            request.params.id,
+            request.body.response,
+        );
+        return reply.status(200).send(review);
+    }
+
     async getPromotions(request: FastifyRequest, reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        if(!storeId || userRole != "SELLER" || typeof storeId !== "string") throw new ForbiddenError("Must have SellerRole");
+        const storeId = await this.requireOwnedStore(request);
         const promotions = await this.promotionService.getPromotionByStoreId(storeId);
         return reply.status(200).send(promotions);
     }
 
     async createPromotion(request: FastifyRequest<{Body: PromotionInput}>, reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        if(!storeId || userRole != "SELLER" || typeof storeId !== "string") throw new ForbiddenError("Must have SellerRole");
+        const storeId = await this.requireOwnedStore(request);
         const promotion = await this.promotionService.createPromotion(storeId,request.body);
         return reply.status(201).send(promotion);
     }
 
     async updatePromotion(request: FastifyRequest<{Params: {promotionId: string}; Body: PromotionInput}>, reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        if(!storeId || userRole != "SELLER" || typeof storeId !== "string") throw new ForbiddenError("Must have SellerRole");
+        const storeId = await this.requireOwnedStore(request);
         const promotionId = request.params.promotionId;
-        const promotion = await this.promotionService.updatePromotion(promotionId,request.body);
+        const promotion = await this.promotionService.updatePromotion(storeId, promotionId,request.body);
         return reply.status(200).send(promotion);
     }
 
     async deletePromotion(request: FastifyRequest<{Params: {promotionId: string}}>, reply: FastifyReply){
-        const storeId = request.headers["x-store-id"];
-        const userRole = request.role;
-        if(!storeId || userRole != "SELLER" || typeof storeId !== "string") throw new ForbiddenError("Must have SellerRole");
+        const storeId = await this.requireOwnedStore(request);
         const promotionId = request.params.promotionId;
-        await this.promotionService.deletePromotion(promotionId);
+        await this.promotionService.deletePromotion(storeId, promotionId);
         return reply.status(204).send();
     }
 }
