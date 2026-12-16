@@ -249,4 +249,32 @@ export class ReviewService {
         };
     }
 
+    async listAdminReviews(
+        filters: { status?: "published" | "hidden" | "pending" | "rejected"; search?: string },
+        page: number,
+        limit: number,
+    ) {
+        this.validateAdminPage(page, limit);
+        return this.reviewRepository.findAdminReviews(filters, page, limit);
+    }
+
+    async getAdminReview(id: string) {
+        const review = await this.reviewRepository.findAdminReview(id);
+        if (!review) throw new AppError("REVIEW_NOT_FOUND", 404, "Review not found");
+        return review;
+    }
+
+    async moderateAdminReview(id: string, status: "published" | "hidden") {
+        if (!await this.reviewRepository.findAdminReview(id)) {
+            throw new AppError("REVIEW_NOT_FOUND", 404, "Review not found");
+        }
+        return this.reviewRepository.setAdminReviewStatus(id, status);
+    }
+
+    private validateAdminPage(page: number, limit: number) {
+        if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+            throw new InvalidPaginationError("page must be positive and limit must be between 1 and 100");
+        }
+    }
+
 }

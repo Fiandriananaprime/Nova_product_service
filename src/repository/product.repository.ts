@@ -53,6 +53,8 @@ export class ProductRepository {
             where: {
                 id: { in: productIds },
                 deletedAt: null,
+                status: "active",
+                moderationStatus: "approved",
             },
             select: {
                 id: true,
@@ -159,7 +161,7 @@ export class ProductRepository {
     async createProduct(storeId: string, data: ProductInput & { id: string | undefined }) {
         const { id, images, ...productData } = data;
         const existingProduct = id ? await prisma.product.findUnique({ where: { id } }) : null;
-        if(existingProduct && existingProduct.moderationStatus != "draft") throw new ProductModerationError();
+        if(existingProduct && !["draft", "rejected"].includes(existingProduct.moderationStatus)) throw new ProductModerationError();
 
         if(!id) return prisma.product.create({
             data: {
@@ -192,6 +194,7 @@ export class ProductRepository {
             },
             update: {
                 ...productData,
+                ...(existingProduct?.moderationStatus === "rejected" ? { moderationStatus: "draft" } : {}),
                 storeId,
                 images: {
                     deleteMany: {},
@@ -247,6 +250,7 @@ export class ProductRepository {
             }),
 
             status: "active",
+            moderationStatus: "approved",
             deletedAt: null
         };
 
@@ -330,7 +334,11 @@ export class ProductRepository {
             where: {
                 startsAt: { lte: new Date() },
                 OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }],
-                status: "active"
+                product: {
+                    status: "active",
+                    moderationStatus: "approved",
+                    deletedAt: null,
+                },
             },
             orderBy: { position: "asc" },
             take: 8,
@@ -383,8 +391,13 @@ export class ProductRepository {
     }
 
     async findProductById(id: string, role: "SELLER" | "BUYER", storeId?: string): Promise< Product | ProductBuyer | null>{
-        const product = await prisma.product.findUnique({
-            where: {id},
+        const product = await prisma.product.findFirst({
+            where: {
+                id,
+                ...(role === "BUYER"
+                    ? { status: "active", moderationStatus: "approved", deletedAt: null }
+                    : {}),
+            },
             include:{images:true}
         })
         if(!product) return null
@@ -482,6 +495,7 @@ export class ProductRepository {
                 not: productId
             },
             status: "active",
+            moderationStatus: "approved",
             deletedAt: null,
 
             ...(cursorData && {
@@ -567,6 +581,7 @@ export class ProductRepository {
             where: {
                 storeId,
                 status: "active",
+                moderationStatus: "approved",
                 deletedAt: null,
 
                 ...(cursor && {
@@ -625,6 +640,85 @@ export class ProductRepository {
         })
 
         return product
+    }
+
+    async findModerationProducts(
+        filters: { status?: ProductModerationStatus; search?: string },
+        page: number,
+        limit: number,
+    ) {
+        const search = filters.search?.trim();
+        const where: Prisma.ProductWhereInput = {
+            deletedAt: null,
+            ...(filters.status ? { moderationStatus: filters.status } : {}),
+            ...(search
+                ? {
+                    OR: [
+                        { name: { contains: search, mode: "insensitive" } },
+                        { brand: { contains: search, mode: "insensitive" } },
+                        { storeName: { contains: search, mode: "insensitive" } },
+                        { sku: { contains: search, mode: "insensitive" } },
+                    ],
+                }
+                : {}),
+        };
+        const [data, total] = await prisma.$transaction([
+            prisma.product.findMany({
+                where,
+                orderBy: { createdAt: "desc" },
+                skip: (page - 1) * limit,
+                take: limit,
+                include: {
+                    images: { orderBy: [{ isDefault: "desc" }, { sortOrder: "asc" }] },
+                    inventory: true,
+                },
+            }),
+            prisma.product.count({ where }),
+        ]);
+        return {
+            data,
+            meta: { page, limit, total, totalPages: total === 0 ? 0 : Math.ceil(total / limit) },
+        };
+    }
+
+    async findModerationProduct(id: string) {
+        return prisma.product.findFirst({
+            where: { id, deletedAt: null },
+            include: {
+                images: { orderBy: [{ isDefault: "desc" }, { sortOrder: "asc" }] },
+                inventory: true,
+                moderationHistory: { orderBy: { createdAt: "desc" } },
+            },
+        });
+    }
+
+    async decideModeration(
+        productId: string,
+        actorId: string,
+        action: "approved" | "rejected",
+        reason: string | undefined,
+        isAdminOverride: boolean,
+    ) {
+        return prisma.$transaction(async (tx) => {
+            const product = await tx.product.findFirst({
+                where: { id: productId, deletedAt: null },
+                select: { id: true },
+            });
+            if (!product) return null;
+
+            const updated = await tx.product.update({
+                where: { id: productId },
+                data: { moderationStatus: action },
+                include: {
+                    images: { orderBy: [{ isDefault: "desc" }, { sortOrder: "asc" }] },
+                    inventory: true,
+                },
+            });
+            await tx.productModerationHistory.create({
+                data: { productId, actorId, action, reason: reason ?? null, isAdminOverride },
+            });
+            return updated;
+        });
     }
 
     async deleteProduct(productId: string){

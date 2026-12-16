@@ -1,6 +1,7 @@
 import { PromotionError } from "../errorHandler/PromotionError.js";
 import type { PromotionRepository } from "../repository/promotion.repository.js";
 import type { Promotion, PromotionInput } from "../types/promotion.js";
+import { AppError } from "../errorHandler/AppError.js";
 
 export class PromotionService {
     private readonly promotionRepository: PromotionRepository;
@@ -55,5 +56,38 @@ export class PromotionService {
         if(!promotion) throw new PromotionError(`Promotion  not found`, 404);
         if(new Date() > promotion.startDate) throw new PromotionError(`Cannot delete promotion that has already started`, 403);
         await this.promotionRepository.deletePromotion(promotionId, storeId);
+    }
+
+    async listAdminPromotions(
+        filters: { status?: "active" | "scheduled" | "inactive" | "expired"; search?: string },
+        page: number,
+        limit: number,
+    ) {
+        this.validateAdminPage(page, limit);
+        return this.promotionRepository.findAdminPromotions(filters, page, limit);
+    }
+
+    async getAdminPromotion(id: string) {
+        const promotion = await this.promotionRepository.findAdminPromotion(id);
+        if (!promotion) throw new PromotionError("Promotion not found", 404);
+        return promotion;
+    }
+
+    async setAdminPromotionStatus(id: string, status: "active" | "inactive") {
+        const promotion = await this.promotionRepository.getPromotionById(id);
+        if (!promotion) throw new PromotionError("Promotion not found", 404);
+        if (status === "active") {
+            const today = new Date().toISOString().slice(0, 10);
+            if (promotion.startDate.toISOString().slice(0, 10) > today || promotion.endDate.toISOString().slice(0, 10) < today) {
+                throw new AppError("PROMOTION_OUTSIDE_ACTIVE_DATES", 409, "Promotion can only be activated during its scheduled dates");
+            }
+        }
+        return this.promotionRepository.setAdminPromotionStatus(id, status);
+    }
+
+    private validateAdminPage(page: number, limit: number) {
+        if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+            throw new AppError("VALIDATION_ERROR", 400, "page must be positive and limit must be between 1 and 100");
+        }
     }
 }

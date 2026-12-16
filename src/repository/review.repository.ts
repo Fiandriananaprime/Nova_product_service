@@ -1,5 +1,45 @@
 import { prisma } from "../database/prisma.js";
+import type { Prisma } from "../generated/prisma/index.js";
 export class ReviewRepository {
+    async findAdminReviews(
+        filters: { status?: "published" | "hidden" | "pending" | "rejected"; search?: string },
+        page: number,
+        limit: number,
+    ) {
+        const search = filters.search?.trim();
+        const where: Prisma.ReviewWhereInput = {
+            ...(filters.status ? { status: filters.status } : {}),
+            ...(search ? {
+                OR: [
+                    { comment: { contains: search, mode: "insensitive" } },
+                    { productName: { contains: search, mode: "insensitive" } },
+                    { customerName: { contains: search, mode: "insensitive" } },
+                ],
+            } : {}),
+        };
+        const [data, total] = await prisma.$transaction([
+            prisma.review.findMany({
+                where,
+                orderBy: { date: "desc" },
+                skip: (page - 1) * limit,
+                take: limit,
+            }),
+            prisma.review.count({ where }),
+        ]);
+        return {
+            data,
+            meta: { page, limit, total, totalPages: total === 0 ? 0 : Math.ceil(total / limit) },
+        };
+    }
+
+    async findAdminReview(id: string) {
+        return prisma.review.findUnique({ where: { id } });
+    }
+
+    async setAdminReviewStatus(id: string, status: "published" | "hidden") {
+        return prisma.review.update({ where: { id }, data: { status } });
+    }
+
     async createReviewEligibility(input: {
         userId: string;
         orderId: string;
