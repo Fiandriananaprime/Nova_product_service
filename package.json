@@ -1,6 +1,6 @@
 {
   "name": "nova_product_service",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Product microservice for managing NovaMarket products, catalog, pricing, and inventory",
   "main": "server.js",
   "type": "module",
