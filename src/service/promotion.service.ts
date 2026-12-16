@@ -32,12 +32,12 @@ export class PromotionService {
         };
     }
 
-    async updatePromotion(promotionId: string, promotionData: PromotionInput): Promise<Promotion> {
-        const promotion = await this.promotionRepository.getPromotionById(promotionId);
+    async updatePromotion(storeId: string, promotionId: string, promotionData: PromotionInput): Promise<Promotion> {
+        const promotion = await this.promotionRepository.getPromotionById(promotionId, storeId);
         if(!promotion) throw new PromotionError(`Promotion  not found`, 404);
         if(new Date() > promotion.startDate) throw new PromotionError(`Cannot update promotion that has already started`, 403);
         const status = new Date(promotionData.startDate) > new Date() ? "scheduled" : "active";
-        const updatedPromotion = await this.promotionRepository.updatePromotion(promotionId, promotionData);
+        const updatedPromotion = await this.promotionRepository.updatePromotion(storeId, promotionId, promotionData);
         return { 
             ...updatedPromotion,
             productIds: updatedPromotion.products.map((p) => p.productId), 
@@ -50,10 +50,10 @@ export class PromotionService {
         };
     }
 
-    async deletePromotion(promotionId: string): Promise<void> {
-        const promotion = await this.promotionRepository.getPromotionById(promotionId);
+    async deletePromotion(storeId: string, promotionId: string): Promise<void> {
+        const promotion = await this.promotionRepository.getPromotionById(promotionId, storeId);
         if(!promotion) throw new PromotionError(`Promotion  not found`, 404);
         if(new Date() > promotion.startDate) throw new PromotionError(`Cannot delete promotion that has already started`, 403);
-        await this.promotionRepository.deletePromotion(promotionId, promotion.storeId);
+        await this.promotionRepository.deletePromotion(promotionId, storeId);
     }
 }

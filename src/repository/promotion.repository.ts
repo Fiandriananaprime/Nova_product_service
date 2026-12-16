@@ -3,9 +3,9 @@ import { Prisma } from "../generated/prisma/edge.js";
 import type { PromotionInput } from "../types/promotion.js";
 
 export class PromotionRepository {
-    async getPromotionById(promotionId: string) {
+    async getPromotionById(promotionId: string, storeId?: string) {
         return prisma.promotion.findUnique({
-            where: { id: promotionId },
+            where: { id: promotionId, ...(storeId ? { storeId } : {}) },
         });
     }
 
@@ -61,9 +61,9 @@ export class PromotionRepository {
         });
     }
 
-    async updatePromotion(promotionId: string, promotionData: PromotionInput) {
+    async updatePromotion(storeId: string, promotionId: string, promotionData: PromotionInput) {
         return prisma.promotion.update({
-            where: { id: promotionId },
+            where: { id: promotionId, storeId },
             data: {
                 name: promotionData.name,
                 type: promotionData.type,

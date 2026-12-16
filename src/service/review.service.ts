@@ -171,6 +171,30 @@ export class ReviewService {
         
     }
 
+    async findSellerReviews(storeId: string, limit = 20, cursor?: string) {
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+            throw new InvalidPaginationError("limit must be an integer between 1 and 100");
+        }
+
+        const decoded = cursor ? this.decodeCursor(cursor) : undefined;
+        const result = await this.reviewRepository.findSellerReviews(
+            storeId,
+            limit,
+            decoded && { date: new Date(decoded.date), id: decoded.id },
+        );
+        const last = result.data.at(-1);
+        return {
+            data: result.data,
+            meta: {
+                nextCursor: result.hasMore && last
+                    ? this.encodeCursor({ date: last.date.toISOString(), id: last.id })
+                    : null,
+                hasMore: result.hasMore,
+            },
+            counts: result.counts,
+        };
+    }
+
     async replyToReview(storeId: string, productId: string, reviewId: string, response: string): Promise<Review> {
         const productReview = await this.reviewRepository.replyToReview(storeId, productId, reviewId, response);
         if (!productReview) {
@@ -192,6 +216,36 @@ export class ReviewService {
             replied: productReview.replied,
             replyDate: productReview.replyDate ? productReview.replyDate.toISOString() : null,
             helpfulCount: productReview.helpfulCount,
+        };
+    }
+
+    async replyToSellerReview(storeId: string, reviewId: string, response: string): Promise<Review> {
+        const normalizedResponse = response.trim();
+        if (!normalizedResponse) {
+            throw new AppError("VALIDATION_ERROR", 400, "Review response cannot be empty");
+        }
+        const review = await this.reviewRepository.replyToSellerReview(
+            storeId,
+            reviewId,
+            normalizedResponse,
+        );
+        if (!review) throw new ProductNotFoundError();
+        return {
+            id: review.id,
+            productId: review.productId,
+            customerId: review.customerId,
+            storeId: review.storeId,
+            rating: review.rating,
+            comment: review.comment,
+            reply: review.reply,
+            verifiedPurchase: review.verifiedPurchase,
+            status: review.status,
+            date: review.date.toISOString(),
+            customerName: review.customerName,
+            productName: review.productName,
+            replied: review.replied,
+            replyDate: review.replyDate ? review.replyDate.toISOString() : null,
+            helpfulCount: review.helpfulCount,
         };
     }
 

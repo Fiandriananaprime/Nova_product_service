@@ -234,6 +234,41 @@ export class ReviewRepository {
         };
     }
 
+    async findSellerReviews(
+        storeId: string,
+        limit: number,
+        cursor?: { date: Date; id: string },
+    ) {
+        const where = { storeId };
+        const [reviews, statusGroups] = await Promise.all([
+            prisma.review.findMany({
+                where,
+                take: limit + 1,
+                ...(cursor && {
+                    cursor: { date_id: { date: cursor.date, id: cursor.id } },
+                    skip: 1,
+                }),
+                orderBy: [{ date: "desc" }, { id: "desc" }],
+            }),
+            prisma.review.groupBy({
+                by: ["status"],
+                where,
+                _count: { _all: true },
+            }),
+        ]);
+        const hasMore = reviews.length > limit;
+        if (hasMore) reviews.pop();
+
+        return {
+            data: reviews,
+            hasMore,
+            counts: statusGroups.reduce<Record<string, number>>((counts, group) => {
+                counts[group.status] = group._count._all;
+                return counts;
+            }, {}),
+        };
+    }
+
     async replyToReview(storeId: string, productId: string, reviewId: string, response: string) {
         const review = await prisma.review.findFirst({
             where: {
@@ -254,6 +289,17 @@ export class ReviewRepository {
                 replied: true,
                 replyDate: new Date(),
             },
+        });
+    }
+
+    async replyToSellerReview(storeId: string, reviewId: string, response: string) {
+        const review = await prisma.review.findFirst({
+            where: { id: reviewId, storeId },
+        });
+        if (!review) return null;
+        return prisma.review.update({
+            where: { id: reviewId },
+            data: { reply: response, replied: true, replyDate: new Date() },
         });
     }
     
