@@ -12,7 +12,7 @@ vi.mock("../src/database/prisma.js", () => ({
   prisma: { $queryRaw: queryRawMock },
 }));
 
-import { SellerController } from "../src/controller/Seller.controller.js";
+import { SellerController } from "../src/controller/seller.controller.js";
 import { InventoryRepository } from "../src/repository/Inventory.repository.js";
 import { ForbiddenError } from "../src/errorHandler/InvalidCredentials.js";
 
