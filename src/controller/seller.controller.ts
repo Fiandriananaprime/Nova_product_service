@@ -48,7 +48,7 @@ export class SellerController {
     async createProduct( request: FastifyRequest<{Body:ProductInput}>,reply: FastifyReply){
         const storeId = await this.requireOwnedStore(request);
 
-        const product = this.productService.createorUpdateDraftProduct(storeId,request.body,undefined);
+        const product = await this.productService.createorUpdateDraftProduct(storeId,request.body,undefined);
         return reply.status(201).send(product)
     }
 

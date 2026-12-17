@@ -17,6 +17,7 @@ import { ModerationController } from "./controller/moderation.controller.js";
 import { ModerationRoutes } from "./routes/moderation.route.js";
 import { AdminContentController } from "./controller/admin-content.controller.js";
 import { AdminContentRoutes } from "./routes/admin-content.route.js";
+import { inventoryInternalRoutes } from "./routes/inventory-internal.route.js";
 
 export const routes = (app: FastifyInstance) => {
     // Dependencies
@@ -44,4 +45,5 @@ export const routes = (app: FastifyInstance) => {
     SellerRoutes(app,sellerController,{prefix:"/api/seller"})
     ModerationRoutes(app, moderationController, { prefix: "/api" });
     AdminContentRoutes(app, adminContentController, { prefix: "/api" });
+    inventoryInternalRoutes(app, inventoryRepository);
 };

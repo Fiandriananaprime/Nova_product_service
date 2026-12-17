@@ -47,16 +47,19 @@ export class ProductService {
         const productSpecs = await this.getCategorySpecs(data.categoryId);
 
         const validatedSpecs = validateProductSpecs(productSpecs, data.specs);
-        const inventory = await this.inventoryRepository.initializeProductInventory(storeId);
+        const { stock, ...productData } = data;
         const product = await this.productRepository.createProduct(
-            storeId, { ...data, specs: validatedSpecs,id });
+            storeId, { ...productData, specs: validatedSpecs, id });
+        const inventory = (product as unknown as Product & {
+            inventory?: { stock: number; threshold: number };
+        }).inventory;
 
         return {
             ...product,
             price: Number(product.price),
             rating: Number(product.rating),
-            stock: inventory.stock,
-            lowStockThreshold: inventory.threshold,
+            stock: inventory?.stock ?? stock ?? 0,
+            lowStockThreshold: inventory?.threshold ?? 0,
             variants: parseProductVariants(product.variants),
             images: product.images.map((image) => ({
                 ...image,
@@ -210,16 +213,20 @@ export class ProductService {
         const productSpecs = await this.getCategorySpecs(data.categoryId);
 
         const validatedSpecs = validateProductSpecs(productSpecs, data.specs);
-        const inventory = await this.inventoryRepository.initializeProductInventory(storeId);
+        const { stock, ...productData } = data;
         const duplicatedProduct = await this.productRepository.createProduct(
-            storeId, { ...data, specs: validatedSpecs,id: undefined });
+            storeId, { ...productData, specs: validatedSpecs,id: undefined });
+        const inventory = (duplicatedProduct as unknown as Product & {
+            inventory?: { stock: number; threshold: number };
+        }).inventory;
         return  {
             ...duplicatedProduct,
             price: Number(duplicatedProduct.price),
             rating: Number(duplicatedProduct.rating),
-            stock: inventory.stock,
+            stock: inventory?.stock ?? stock ?? 0,
+            lowStockThreshold: inventory?.threshold ?? 0,
             variants: parseProductVariants(duplicatedProduct.variants),
-        };;
+        };
     }
 
     private async validateProductImages(images: NonNullable<ProductInput["images"]>): Promise<void> {
