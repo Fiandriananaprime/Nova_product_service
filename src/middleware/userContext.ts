@@ -1,6 +1,6 @@
 import type { FastifyRequest } from "fastify";
 
-export const userContext = (request: FastifyRequest) => {
+export const userContext = async (request: FastifyRequest): Promise<void> => {
   const userId = request.headers["x-user-id"];
   const userRole = request.headers["x-user-role"];
 
