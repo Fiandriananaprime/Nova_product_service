@@ -208,6 +208,34 @@ describe("Product service endpoint contract", () => {
     });
     expect(badCategory.statusCode).toBe(400);
 
+    const missingStoreMetadata = await app.inject({
+      method: "POST",
+      url: "/api/seller/products",
+      headers: sellerHeaders,
+      payload: {
+        name: "Phone",
+        price: 10,
+        categoryId: "11111111-1111-4111-8111-111111111111",
+        stock: 1,
+      },
+    });
+    expect(missingStoreMetadata.statusCode).toBe(400);
+
+    const validProduct = await app.inject({
+      method: "POST",
+      url: "/api/seller/products",
+      headers: sellerHeaders,
+      payload: {
+        name: "Phone",
+        storeName: "Store",
+        categoryName: "Electronics",
+        price: 10,
+        categoryId: "11111111-1111-4111-8111-111111111111",
+        stock: 1,
+      },
+    });
+    expect(validProduct.statusCode).toBe(200);
+
     const badStock = await app.inject({
       method: "PATCH",
       url: "/api/seller/inventory/11111111-1111-4111-8111-111111111111",

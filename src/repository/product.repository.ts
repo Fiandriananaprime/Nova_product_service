@@ -158,55 +158,71 @@ export class ProductRepository {
         };
     }
 
-    async createProduct(storeId: string, data: ProductInput & { id: string | undefined }) {
-        const { id, images, ...productData } = data;
+    async createProduct(storeId: string, data: Omit<ProductInput, "stock"> & { id: string | undefined; stock?: number }) {
+        const { id, images, stock, ...productData } = data as Omit<ProductInput, "stock"> & {
+            id: string | undefined;
+            stock?: number;
+            lowStockThreshold?: number;
+        };
         const existingProduct = id ? await prisma.product.findUnique({ where: { id } }) : null;
+        if (existingProduct && existingProduct.storeId !== storeId) throw new ProductModerationError();
         if(existingProduct && !["draft", "rejected"].includes(existingProduct.moderationStatus)) throw new ProductModerationError();
 
-        if(!id) return prisma.product.create({
-            data: {
-                ...productData,
-                storeId,
-                images: {
-                    create: images?.map(({ path, isDefault }, index) => ({
-                        path,
-                        isDefault: isDefault || (index === 0 && !images?.some((image) => image.isDefault)),
-                    })) ?? [],
-                },
-            },
-            include: {
-                images: true,
-            },
-        });
+        const imageCreates = images?.map(({ path, isDefault }, index) => ({
+            path,
+            isDefault: isDefault || (index === 0 && !images?.some((image) => image.isDefault)),
+        })) ?? [];
 
-        return prisma.product.upsert({
-            where: { id, storeId },
-            create: {
-                ...productData,
-                id,
-                storeId,
-                images: {
-                    create: images?.map(({ path, isDefault }, index) => ({
-                        path,
-                        isDefault: isDefault || (index === 0 && !images?.some((image) => image.isDefault)),
-                    })) ?? [],
+        if (!id) {
+            return prisma.$transaction(async (tx) => {
+                const created = await tx.product.create({
+                    data: {
+                        ...productData,
+                        storeId,
+                        images: { create: imageCreates },
+                    },
+                });
+                await tx.inventory.create({
+                    data: {
+                        productId: created.id,
+                        stock: stock ?? 0,
+                    },
+                });
+                return tx.product.findUniqueOrThrow({
+                    where: { id: created.id },
+                    include: { images: true, inventory: true },
+                });
+            });
+        }
+
+        return prisma.$transaction(async (tx) => {
+            await tx.product.upsert({
+                where: { id, storeId },
+                create: {
+                    ...productData,
+                    id,
+                    storeId,
+                    images: { create: imageCreates },
                 },
-            },
-            update: {
-                ...productData,
-                ...(existingProduct?.moderationStatus === "rejected" ? { moderationStatus: "draft" } : {}),
-                storeId,
-                images: {
-                    deleteMany: {},
-                    create: images?.map(({ path, isDefault }, index) => ({
-                        path,
-                        isDefault: isDefault || (index === 0 && !images?.some((image) => image.isDefault)),
-                    })) ?? [],
+                update: {
+                    ...productData,
+                    ...(existingProduct?.moderationStatus === "rejected" ? { moderationStatus: "draft" } : {}),
+                    storeId,
+                    images: {
+                        deleteMany: {},
+                        create: imageCreates,
+                    },
                 },
-            },
-            include: {
-                images: true,
-            },
+            });
+            await tx.inventory.upsert({
+                where: { productId: id },
+                create: { productId: id, stock: stock ?? 0 },
+                update: stock === undefined ? {} : { stock },
+            });
+            return tx.product.findUniqueOrThrow({
+                where: { id, storeId },
+                include: { images: true, inventory: true },
+            });
         });
     }
     async findProducts(params: GetProductQueryParam) {

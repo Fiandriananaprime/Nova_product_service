@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/client/grpc/category-spec.client.js", () => ({
+  getCategorySpecs: vi.fn(async () => []),
+}));
 import { parseProductVariants, validateProductSpecs } from "../src/service/validation.js";
 import { ReviewService } from "../src/service/review.service.js";
 import { ModerationService } from "../src/service/moderation.service.js";
@@ -553,6 +557,59 @@ describe("ProductService", () => {
     await expect(
       missingInventory.service.updateProductStock("product-1", "store-1", { stock: 1, threshold: 1 }),
     ).rejects.toBeInstanceOf(ProductNotFoundError);
+  });
+
+  it("creates draft products with inventory keyed by the new product id and strips stock from product data", async () => {
+    const { service, productRepository, inventoryRepository } = makeProductService({
+      productRepository: {
+        createProduct: vi.fn(async (_storeId: string, data: any) => ({
+          ...data,
+          id: "product-new",
+          storeId: "store-1",
+          price: "10",
+          rating: "0",
+          variants: null,
+          images: [],
+          inventory: { stock: 7, threshold: 10 },
+        })),
+      },
+    });
+    const result = await service.createorUpdateDraftProduct("store-1", {
+      name: "Phone",
+      storeName: "Store",
+      categoryName: "Electronics",
+      price: 10,
+      categoryId: "category-1",
+      stock: 7,
+      specs: {},
+    } as any);
+    const [, payload] = productRepository.createProduct.mock.calls[0]!;
+    expect(payload).not.toHaveProperty("stock");
+    expect(result.stock).toBe(7);
+    expect(result.lowStockThreshold).toBe(10);
+    expect(inventoryRepository.initializeProductInventory).not.toHaveBeenCalled();
+  });
+
+  it("duplicates a product with zeroed inventory without reusing the old stock", async () => {
+    const { service, productRepository } = makeProductService({
+      productRepository: {
+        createProduct: vi.fn(async (_storeId: string, data: any) => ({
+          ...data,
+          id: "product-copy",
+          storeId: "store-1",
+          price: "99.50",
+          rating: "0",
+          variants: null,
+          images: [],
+          inventory: { stock: 0, threshold: 10 },
+        })),
+      },
+    });
+    const copy = await service.duplicateProduct("product-1", "store-1");
+    const [, payload] = productRepository.createProduct.mock.calls[0]!;
+    expect(payload).not.toHaveProperty("stock");
+    expect(copy.stock).toBe(0);
+    expect(copy.id).toBe("product-copy");
   });
 
   it("confirms only draft products for moderation submission", async () => {

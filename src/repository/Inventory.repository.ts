@@ -3,6 +3,7 @@ import { prisma } from "../database/prisma.js";
 import type { GetinventoryQueryParams, Inventory, InventoryDto, InventoryItem } from "../types/inventory.js";
 import type { InventoryStatus } from "../types/inventory.js";
 import { InventoryAuditConflictError } from "../errorHandler/InventoryAuditError.js";
+import { AppError } from "../errorHandler/AppError.js";
 
 type InventoryListFilters = {
     search?: string;
@@ -16,6 +17,33 @@ const inventoryStatus = (stock: number, threshold: number): InventoryStatus => {
     if (threshold > 0) return stock > threshold ? "in_stock" : "low_stock";
     return stock < 10 ? "critical" : "in_stock";
 };
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function validateUuid(value: unknown, field: string): string {
+    if (typeof value !== "string" || !UUID_PATTERN.test(value)) {
+        throw new AppError("VALIDATION_ERROR", 400, field + " must be a UUID");
+    }
+    return value;
+}
+
+type InventoryTransaction = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+async function orderMovements(tx: InventoryTransaction, orderId: string) {
+    const rows = await tx.$queryRaw<Array<{ product_id: string; type: string; delta: number }>>(Prisma.sql`
+        SELECT product_id::text AS product_id, type::text AS type, delta
+        FROM inventory_movements
+        WHERE reference_type = 'order' AND reference_id = ${orderId}
+        ORDER BY created_at ASC, id ASC
+    `);
+    const grouped = new Map<string, Array<{ type: string; delta: number }>>();
+    for (const row of rows) {
+        const list = grouped.get(row.product_id) ?? [];
+        list.push({ type: row.type, delta: row.delta });
+        grouped.set(row.product_id, list);
+    }
+    return grouped;
+}
 
 export class InventoryRepository{
     async initializeProductInventory (productId: string): Promise<Inventory>{
@@ -52,8 +80,9 @@ export class InventoryRepository{
             prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`
             SELECT COUNT(*) AS total
             FROM inventory i
-            INNER JOIN product p ON p.id = i.product_id
+            INNER JOIN products p ON p.id = i.product_id
             WHERE p.store_id = ${storeId}::uuid
+                AND p.deleted_at IS NULL
                 ${searchFilter}
                 ${statusFilter}
             `),
@@ -74,8 +103,9 @@ export class InventoryRepository{
                 ELSE 'in_stock'
                 END AS status
             FROM inventory i
-            INNER JOIN product p ON p.id = i.product_id
+            INNER JOIN products p ON p.id = i.product_id
             WHERE p.store_id = ${storeId}::uuid
+                AND p.deleted_at IS NULL
                 ${searchFilter}
                 ${statusFilter}
             ORDER BY p.name ASC
@@ -252,6 +282,162 @@ export class InventoryRepository{
                 });
             }
             return { audit, inventory: await tx.inventory.findUniqueOrThrow({ where: { productId } }) };
+        });
+    }
+
+    async reserveForOrder(
+        orderId: string,
+        items: Array<{ productId: string; qty: number }>,
+    ): Promise<void> {
+        const orderIdValue = validateUuid(orderId, "orderId");
+        const normalized = new Map<string, number>();
+        if (!Array.isArray(items) || items.length === 0) {
+            throw new AppError("VALIDATION_ERROR", 400, "Reservation items are required");
+        }
+        for (const item of items) {
+            const productId = validateUuid(item?.productId, "productId");
+            if (!Number.isInteger(item?.qty) || item.qty <= 0 || item.qty > 100_000) {
+                throw new AppError("VALIDATION_ERROR", 400, "Reservation quantity must be a positive integer");
+            }
+            normalized.set(productId, (normalized.get(productId) ?? 0) + item.qty);
+        }
+        const orderedItems = [...normalized.entries()].sort(([a], [b]) => a.localeCompare(b));
+
+        await prisma.$transaction(async (tx) => {
+            for (const [productId, qty] of orderedItems) {
+                const movements = await tx.$queryRaw<Array<{ type: string; delta: number }>>(Prisma.sql`
+                    SELECT type::text AS type, delta
+                    FROM inventory_movements
+                    WHERE product_id = ${productId}::uuid
+                      AND reference_type = 'order'
+                      AND reference_id = ${orderIdValue}
+                    ORDER BY created_at ASC, id ASC
+                `);
+                const lastMovement = movements[movements.length - 1];
+                if (lastMovement?.type === "sale") continue;
+                if (lastMovement?.type === "reservation") {
+                    if (-Number(lastMovement.delta) !== qty) {
+                        throw new AppError(
+                            "INVENTORY_RESERVATION_CONFLICT",
+                            409,
+                            "Order already has a different reservation for this product",
+                        );
+                    }
+                    continue;
+                }
+
+                const inventoryRows = await tx.$queryRaw<Array<{ stock: number; reserved: number }>>(Prisma.sql`
+                    SELECT stock, reserved
+                    FROM inventory
+                    WHERE product_id = ${productId}::uuid
+                    FOR UPDATE
+                `);
+                const inventory = inventoryRows[0];
+                if (!inventory) {
+                    throw new AppError("INVENTORY_NOT_FOUND", 404, "Inventory not found for product " + productId);
+                }
+                const availableBefore = inventory.stock - inventory.reserved;
+                if (availableBefore < qty) {
+                    throw new AppError("INSUFFICIENT_STOCK", 409, "Insufficient stock for product " + productId);
+                }
+                await tx.$executeRaw(Prisma.sql`
+                    UPDATE inventory
+                    SET reserved = reserved + ${qty}, updated_at = NOW()
+                    WHERE product_id = ${productId}::uuid
+                `);
+                await tx.$executeRaw(Prisma.sql`
+                    INSERT INTO inventory_movements
+                        (product_id, delta, quantity_before, quantity_after, type,
+                         reference_type, reference_id, reason)
+                    VALUES
+                        (${productId}::uuid, ${-qty}, ${availableBefore}, ${availableBefore - qty},
+                         CAST(${"reservation"} AS inventory_movement_type),
+                         'order', ${orderIdValue}, ${"Order checkout reservation"})
+                `);
+            }
+        });
+    }
+
+    async releaseForOrder(orderId: string): Promise<void> {
+        const orderIdValue = validateUuid(orderId, "orderId");
+        await prisma.$transaction(async (tx) => {
+            const grouped = await orderMovements(tx, orderIdValue);
+            for (const [productId, movements] of grouped) {
+                const activeReservation = movements[movements.length - 1];
+                if (!activeReservation || activeReservation.type !== "reservation") continue;
+                const qty = -Number(activeReservation.delta);
+                if (qty <= 0) continue;
+                const inventoryRows = await tx.$queryRaw<Array<{ stock: number; reserved: number }>>(Prisma.sql`
+                    SELECT stock, reserved
+                    FROM inventory
+                    WHERE product_id = ${productId}::uuid
+                    FOR UPDATE
+                `);
+                const inventory = inventoryRows[0];
+                if (!inventory) continue;
+                const availableBefore = inventory.stock - inventory.reserved;
+                await tx.$executeRaw(Prisma.sql`
+                    UPDATE inventory
+                    SET reserved = GREATEST(reserved - ${qty}, 0), updated_at = NOW()
+                    WHERE product_id = ${productId}::uuid
+                `);
+                await tx.$executeRaw(Prisma.sql`
+                    INSERT INTO inventory_movements
+                        (product_id, delta, quantity_before, quantity_after, type,
+                         reference_type, reference_id, reason)
+                    VALUES
+                        (${productId}::uuid, ${qty}, ${availableBefore}, ${availableBefore + qty},
+                         CAST(${"release"} AS inventory_movement_type),
+                         'order', ${orderIdValue}, ${"Order cancelled or payment failed"})
+                `);
+            }
+        });
+    }
+
+    async confirmForOrder(orderId: string): Promise<void> {
+        const orderIdValue = validateUuid(orderId, "orderId");
+        await prisma.$transaction(async (tx) => {
+            const grouped = await orderMovements(tx, orderIdValue);
+            for (const [productId, movements] of grouped) {
+                const reservation = movements.find((movement) => movement.type === "reservation");
+                if (!reservation) continue;
+                if (movements.some((movement) => movement.type === "sale")) continue;
+                if (movements.some((movement) => movement.type === "release")) continue;
+                const qty = -Number(reservation.delta);
+                if (qty <= 0) continue;
+
+                const inventoryRows = await tx.$queryRaw<Array<{ stock: number; reserved: number }>>(Prisma.sql`
+                    SELECT stock, reserved
+                    FROM inventory
+                    WHERE product_id = ${productId}::uuid
+                    FOR UPDATE
+                `);
+                const inventory = inventoryRows[0];
+                if (!inventory || inventory.stock < qty) {
+                    throw new AppError("INSUFFICIENT_STOCK", 409, "Insufficient stock to confirm product " + productId);
+                }
+                if (inventory.reserved < qty) {
+                    throw new AppError(
+                        "INVENTORY_RESERVATION_CONFLICT",
+                        409,
+                        "Reserved stock is lower than the order reservation for product " + productId,
+                    );
+                }
+                await tx.$executeRaw(Prisma.sql`
+                    UPDATE inventory
+                    SET stock = stock - ${qty}, reserved = reserved - ${qty}, updated_at = NOW()
+                    WHERE product_id = ${productId}::uuid
+                `);
+                await tx.$executeRaw(Prisma.sql`
+                    INSERT INTO inventory_movements
+                        (product_id, delta, quantity_before, quantity_after, type,
+                         reference_type, reference_id, reason)
+                    VALUES
+                        (${productId}::uuid, ${-qty}, ${inventory.stock}, ${inventory.stock - qty},
+                         CAST(${"sale"} AS inventory_movement_type),
+                         'order', ${orderIdValue}, ${"Order confirmed"})
+                `);
+            }
         });
     }
 

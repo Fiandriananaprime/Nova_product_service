@@ -40,11 +40,13 @@ export const ProductStatusSchema = {
 export const ProductInputSchema = {
   $id: "ProductInput",
   type: "object",
-  required: ["name", "price", "categoryId", "stock"],
+  required: ["name", "storeName", "categoryName", "price", "categoryId", "stock"],
   description:
     "New seller products are created as moderation drafts. Submit a draft for review by PATCHing its resource with moderationStatus pending.",
   properties: {
     name: { type: "string" },
+    storeName: { type: "string", minLength: 1 },
+    categoryName: { type: "string", minLength: 1 },
     description: { type: "string" },
     brand: { type: "string", nullable: true },
     categoryId: { type: "string", format: "uuid" },
