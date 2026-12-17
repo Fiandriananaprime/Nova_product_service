@@ -1,5 +1,6 @@
 -- The product schema now stores the low-stock threshold on Inventory.
--- Preserve any configured legacy product-level value before dropping the obsolete column.
+-- Preserve legacy values for every product, creating a default inventory row
+-- when a product does not yet have one.
 DO $$
 BEGIN
   IF EXISTS (
@@ -9,10 +10,11 @@ BEGIN
       AND table_name = 'products'
       AND column_name = 'low_stock_threshold'
   ) THEN
-    UPDATE "inventory" AS inventory
-    SET "threshold" = products."low_stock_threshold"
-    FROM "products" AS products
-    WHERE inventory."product_id" = products."id";
+    INSERT INTO "inventory" ("product_id", "threshold", "updated_at")
+    SELECT "id", "low_stock_threshold", CURRENT_TIMESTAMP
+    FROM "products"
+    ON CONFLICT ("product_id")
+    DO UPDATE SET "threshold" = EXCLUDED."threshold";
 
     ALTER TABLE "products" DROP COLUMN "low_stock_threshold";
   END IF;
