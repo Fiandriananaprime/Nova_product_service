@@ -15,5 +15,6 @@ BEGIN
     WHERE inventory."product_id" = products."id";
 
     ALTER TABLE "products" DROP COLUMN "low_stock_threshold";
+    ALTER TABLE "products" ALTER COLUMN "status" SET DEFAULT 'active';
   END IF;
 END $$;
