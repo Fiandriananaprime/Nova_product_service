@@ -15,6 +15,9 @@ BEGIN
     WHERE inventory."product_id" = products."id";
 
     ALTER TABLE "products" DROP COLUMN "low_stock_threshold";
-    ALTER TABLE "products" ALTER COLUMN "status" SET DEFAULT 'active';
   END IF;
 END $$;
+
+-- Keep the database default aligned with the current Prisma Product model,
+-- regardless of whether a database already had the legacy column removed.
+ALTER TABLE "products" ALTER COLUMN "status" SET DEFAULT 'active';
