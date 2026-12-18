@@ -43,7 +43,7 @@ export class ProductService {
     }
 
     async createorUpdateDraftProduct( storeId: string, data: ProductInput,id?:string): Promise<Product> {
-        await this.validateProductImages(data.images ?? []);
+        await this.validateProductImages(data.images ?? [], storeId);
         const productSpecs = await this.getCategorySpecs(data.categoryId);
 
         const validatedSpecs = validateProductSpecs(productSpecs, data.specs);
@@ -229,16 +229,16 @@ export class ProductService {
         };
     }
 
-    private async validateProductImages(images: NonNullable<ProductInput["images"]>): Promise<void> {
+    private async validateProductImages(images: NonNullable<ProductInput["images"]>, storeId: string): Promise<void> {
         if (images.length > 10) throw new ProductImageError("A product can have at most 10 images", 400);
         if (images.filter((image) => image.isDefault).length > 1) {
             throw new ProductImageError("Only one product image can be the default image", 400);
         }
-        for (const image of images) await verifyFirebaseImagePath(image.path);
+        for (const image of images) await verifyFirebaseImagePath(image.path, storeId);
     }
 
     async addProductImage(productId: string, storeId: string, path: string, isDefault: boolean) {
-        await verifyFirebaseImagePath(path);
+        await verifyFirebaseImagePath(path, storeId);
         const image = await this.productRepository.createProductImage(productId, storeId, path, isDefault);
         if (!image) throw new ProductNotFoundError();
         return image;

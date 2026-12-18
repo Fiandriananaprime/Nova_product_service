@@ -1,6 +1,8 @@
 import grpc from "@grpc/grpc-js";
 import protoLoader from "@grpc/proto-loader";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
 
 export type CategorySpecType =
     | "TEXT"
@@ -50,7 +52,7 @@ let clientPromise: Promise<CategorySpecClient> | undefined;
 const getClient = async (): Promise<CategorySpecClient> => {
     if (!clientPromise) {
         clientPromise = (async () => {
-            const protoPath = fileURLToPath(new URL("./proto/category-spec.proto", import.meta.url));
+            const protoPath = require.resolve("@Fiandriananaprime/nova_grpc/proto/category-spec.proto");
             const packageDefinition = await protoLoader.load(protoPath, { defaults: true });
             const grpcObject = grpc.loadPackageDefinition(packageDefinition);
             const categorySpecPackage = grpcObject["categoryspec"] as unknown as {
