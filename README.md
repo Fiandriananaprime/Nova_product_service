@@ -61,3 +61,10 @@ Keep internal gRPC traffic on a private network and configure service authentica
 ## CI
 
 GitHub Actions installs private npm dependencies, generates Prisma Client, builds TypeScript, and runs Vitest. CI requires read access to the private NovaMarket packages.
+
+## Shared contracts
+
+- `@Fiandriananaprime/nova_api_type` is pinned to exact version `2.0.1` (`ProductImage` uses `{ path, isDefault }`).
+- `@Fiandriananaprime/nova_grpc` is pinned to exact version `0.6.1`; canonical protobuf contracts live in `nova_grpc/proto`.
+- Product image paths must stay under `stores/{storeId}/products/` and the backend stores only paths.
+- Verify with `npm test -- --run` and `npm run build`.
