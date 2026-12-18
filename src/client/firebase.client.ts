@@ -15,7 +15,7 @@ function getFirebaseBucket() {
     return getStorage(app).bucket(bucketName);
 }
 
-export async function verifyFirebaseImagePath(path: string): Promise<void> {
+export async function verifyFirebaseImagePath(path: string, storeId?: string): Promise<void> {
     if (
         typeof path !== "string" ||
         path.length === 0 ||
@@ -27,6 +27,10 @@ export async function verifyFirebaseImagePath(path: string): Promise<void> {
         path.includes("#")
     ) {
         throw new ProductImageError("Invalid Firebase Storage object path", 400);
+    }
+
+    if (storeId && !path.startsWith(`stores/${storeId}/products/`)) {
+        throw new ProductImageError("Product image path is outside the seller store space", 403);
     }
 
     try {
